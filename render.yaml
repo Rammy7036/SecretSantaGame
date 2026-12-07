@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: secret-santa-api
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: GOOGLE_APPS_SCRIPT_URL
+        sync: false
+      - key: GAS_SHARED_SECRET
+        sync: false
