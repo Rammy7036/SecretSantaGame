@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: secret-santa-api
+    runtime: node
+    plan: free
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: APP_URL
+        value: https://secretsantafun.web.app
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: GOOGLE_APPS_SCRIPT_URL
+        sync: false
+      - key: GAS_SHARED_SECRET
+        sync: false
+      - key: OWNER_ANALYTICS_KEY
+        sync: false
