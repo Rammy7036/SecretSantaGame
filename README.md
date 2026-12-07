@@ -57,17 +57,23 @@ This repository includes `render.yaml` for a Render Free Web Service:
 - Health check: `/api/health`
 - Node: 22 LTS
 
-Create a Render Blueprint from this repository (or create a Web Service using the settings above). Set these environment variables in the Render service:
+Create a Render Blueprint from this repository (or create a Web Service using the settings above). The Blueprint installs development dependencies during the build because Vite is needed to produce the static assets. Set these environment variables in the Render service:
 
 - `GOOGLE_APPS_SCRIPT_URL`: the deployed Apps Script Web App URL ending in `/exec`.
 - `GAS_SHARED_SECRET`: the same secret stored in the Apps Script project's Script Properties.
 - `SESSION_SECRET`: a persistent random secret (the Blueprint generates one).
+- `OWNER_ANALYTICS_KEY`: your chosen owner-only analytics passphrase (store it as a Render secret so it survives service restarts).
+- `APP_URL`: set to `https://secretsantafun.web.app` (the Blueprint sets this already).
 
 Do not put these secrets in `VITE_*` variables or commit them to GitHub. After deployment, verify the backend health URL: `https://YOUR-RENDER-SERVICE.onrender.com/api/health`. It should return JSON with `ok: true`.
 
 **Free-plan caveat:** Render Free Web Services spin down after 15 minutes without inbound traffic. The first request after an idle period can take around a minute to wake the service. Render describes this tier as suitable for hobby projects/testing, not production. See [Render's free service limits](https://render.com/docs/free).
 
-### 2. Build the Firebase frontend with the API URL
+### 2. Update Firebase's browser configuration if using Google Sign-In
+
+The repository currently contains `firebase-applet-config.json` with the **old AI Studio Firebase project ID**. Guest event creation can work without this configuration, but Google Sign-In on the new Firebase project will not. In the new Firebase project `secretsantafun`, register a Web App, copy its Firebase web configuration, and replace the values in `firebase-applet-config.json`. Enable Google as a sign-in provider in Firebase Authentication and add `secretsantafun.web.app` to the authorized domains. Do not put server-side secrets in this file.
+
+### 3. Build the Firebase frontend with the API URL
 
 After you know the Render service URL, create a local file named `.env.production` in the repository root (it is ignored by Git) containing:
 
@@ -86,7 +92,7 @@ firebase deploy --only hosting
 
 Firebase Hosting serves `dist`; API calls go to the Render Express service, which forwards data operations to Apps Script/Google Sheets. Keep `.env.production` private; the API base URL is public, but do not put any shared secret in it.
 
-### 3. Future updates
+### 4. Future updates
 
 Push backend changes to GitHub and let Render auto-deploy if repository auto-deploy is enabled. For frontend changes, rebuild with the same local `.env.production` and run `firebase deploy --only hosting`, or configure a Firebase Hosting GitHub Action with the required Firebase deployment credentials.
 
