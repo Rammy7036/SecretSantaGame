@@ -52,7 +52,7 @@ Firebase Hosting serves the Vite frontend as static files. The Express API in `s
 
 This repository includes `render.yaml` for a Render Free Web Service:
 
-- Build command: `npm install && npm run build`
+- Build command: `npm install --include=dev && npm run build`
 - Start command: `npm start`
 - Health check: `/api/health`
 - Node: 22 LTS
