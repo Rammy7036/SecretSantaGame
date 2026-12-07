@@ -91,6 +91,18 @@ export class ApiError extends Error {
   }
 }
 
+const API_BASE = (
+  (import.meta as { env?: Record<string, string | undefined> }).env
+    ?.VITE_API_BASE_URL || ''
+)
+  .trim()
+  .replace(/\/+$/, '');
+
+function resolveApiUrl(path: string): string {
+  if (/^https?:\/\//i.test(path)) return path;
+  return `${API_BASE}${path}`;
+}
+
 async function request<T>(
   path: string,
   options: RequestInit = {},
@@ -105,29 +117,85 @@ async function request<T>(
     headers.Authorization = `Bearer ${inMemoryHostSession.token}`;
   }
 
-  const res = await fetch(path, {
-    ...options,
-    headers: {
-      ...headers,
-      ...(options.headers as Record<string, string> | undefined),
-    },
-  });
-
-  const contentType = res.headers.get('content-type') || '';
-  const payload = contentType.includes('application/json')
-    ? await res.json()
-    : { error: await res.text() };
-
-  if (!res.ok) {
+  let res: Response;
+  try {
+    res = await fetch(resolveApiUrl(path), {
+      ...options,
+      headers: {
+        ...headers,
+        ...(options.headers as Record<string, string> | undefined),
+      },
+    });
+  } catch {
     throw new ApiError(
-      payload?.error || `Request failed (${res.status})`,
-      res.status,
-      payload?.code,
-      payload
+      'Unable to connect to the Secret Santa server. Check your internet connection and try again.',
+      0,
+      'NETWORK_ERROR'
     );
   }
 
-  return payload as T;
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  const rawText = await res.text();
+  const trimmed = rawText.trim();
+  const looksLikeJson =
+    contentType.includes('application/json') ||
+    trimmed.startsWith('{') ||
+    trimmed.startsWith('[');
+
+  if (!looksLikeJson) {
+    const looksLikeHtml =
+      contentType.includes('text/html') ||
+      /^<!doctype\s+html/i.test(trimmed) ||
+      /^<html/i.test(trimmed);
+    throw new ApiError(
+      looksLikeHtml
+        ? 'Backend API is unreachable on this host (received HTML instead of JSON). Please ensure the Express server is running or VITE_API_BASE_URL is configured.'
+        : trimmed || `Unexpected server response (${res.status}).`,
+      res.status === 200 ? 502 : res.status,
+      looksLikeHtml ? 'API_UNREACHABLE' : 'INVALID_RESPONSE'
+    );
+  }
+
+  let payload: Record<string, unknown> | null = null;
+  try {
+    payload = trimmed ? (JSON.parse(trimmed) as Record<string, unknown>) : null;
+  } catch {
+    throw new ApiError(
+      'The server returned an unreadable JSON response. Please try again.',
+      res.status === 200 ? 502 : res.status,
+      'INVALID_JSON'
+    );
+  }
+
+  if (!res.ok || payload?.ok === false) {
+    throw new ApiError(
+      typeof payload?.error === 'string' && payload.error
+        ? payload.error
+        : `Request failed (${res.status})`,
+      typeof payload?.status === 'number' ? payload.status : res.status,
+      typeof payload?.code === 'string' ? payload.code : undefined,
+      payload || undefined
+    );
+  }
+
+  if (
+    payload &&
+    payload.ok === true &&
+    'data' in payload &&
+    payload.data !== undefined
+  ) {
+    return payload.data as T;
+  }
+
+  if (!payload || typeof payload !== 'object') {
+    throw new ApiError(
+      'The server returned an empty response. Please try again.',
+      502,
+      'EMPTY_RESPONSE'
+    );
+  }
+
+  return payload as unknown as T;
 }
 
 export interface SystemCapabilities {
@@ -213,13 +281,60 @@ export interface CreateEventResponse {
   hostParticipantPath: string | null;
 }
 
-export function createEvent(
+export async function createEvent(
   input: CreateEventInput
 ): Promise<CreateEventResponse> {
-  return request('/api/events', {
+  const res = await request<
+    Partial<CreateEventResponse> & {
+      hostToken?: string;
+      hostParticipantToken?: string | null;
+      error?: string;
+    }
+  >('/api/events', {
     method: 'POST',
     body: JSON.stringify(input),
   });
+
+  if (
+    !res ||
+    !res.event ||
+    typeof res.event.eventId !== 'string' ||
+    !res.event.eventId.trim()
+  ) {
+    throw new ApiError(
+      res?.error ||
+        'Event creation failed: server did not return an Event ID. Please check the backend connection and try again.',
+      502,
+      'INVALID_CREATE_RESPONSE'
+    );
+  }
+
+  const invitePath =
+    res.invitePath || `/join/${encodeURIComponent(res.event.eventId)}`;
+  const hostManagePath =
+    res.hostManagePath ||
+    (res.hostToken
+      ? `/host/${encodeURIComponent(res.event.eventId)}/${encodeURIComponent(res.hostToken)}`
+      : '');
+
+  if (!hostManagePath) {
+    throw new ApiError(
+      'Event creation failed: server did not return a Host Dashboard link.',
+      502,
+      'INVALID_CREATE_RESPONSE'
+    );
+  }
+
+  return {
+    event: res.event,
+    invitePath,
+    hostManagePath,
+    hostParticipantPath:
+      res.hostParticipantPath ??
+      (res.hostParticipantToken
+        ? `/p/${encodeURIComponent(res.event.eventId)}/${encodeURIComponent(res.hostParticipantToken)}`
+        : null),
+  };
 }
 
 export function fetchPublicEvent(
@@ -228,7 +343,7 @@ export function fetchPublicEvent(
   return request(`/api/events/${encodeURIComponent(eventId)}/public`);
 }
 
-export function joinEvent(
+export async function joinEvent(
   eventId: string,
   fullName: string
 ): Promise<{
@@ -240,10 +355,41 @@ export function joinEvent(
   participantPath: string;
   event: PublicEventSummary;
 }> {
-  return request(`/api/events/${encodeURIComponent(eventId)}/join`, {
+  const res = await request<{
+    participant?: {
+      participantId: string;
+      fullName: string;
+      joinedAt: string;
+    };
+    participantPath?: string;
+    participantToken?: string;
+    event?: PublicEventSummary;
+    error?: string;
+  }>(`/api/events/${encodeURIComponent(eventId)}/join`, {
     method: 'POST',
     body: JSON.stringify({ fullName }),
   });
+
+  if (
+    !res?.event?.eventId ||
+    !res?.participant?.participantId ||
+    (!res.participantPath && !res.participantToken)
+  ) {
+    throw new ApiError(
+      res?.error ||
+        'Unable to join event: server returned an incomplete response.',
+      502,
+      'INVALID_JOIN_RESPONSE'
+    );
+  }
+
+  return {
+    participant: res.participant,
+    participantPath:
+      res.participantPath ||
+      `/p/${encodeURIComponent(res.event.eventId)}/${encodeURIComponent(res.participantToken!)}`,
+    event: res.event,
+  };
 }
 
 // Participant Hub

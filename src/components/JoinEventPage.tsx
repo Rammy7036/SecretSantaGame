@@ -169,6 +169,15 @@ export function JoinEventPage({ initialEventId }: JoinEventPageProps) {
     setJoining(true);
     try {
       const res = await joinEvent(eventInfo.eventId, fullName);
+      if (
+        !res?.event?.eventId ||
+        !res?.participant?.participantId ||
+        !res?.participantPath
+      ) {
+        throw new Error(
+          'Unable to complete registration because the server returned an incomplete response.'
+        );
+      }
       const token = res.participantPath.split('/').pop() || '';
       if (token) {
         seedParticipantHub(res.event.eventId, token, {

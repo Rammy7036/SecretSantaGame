@@ -45,28 +45,44 @@ export async function callGasBackend<T>(
   });
 
   const contentType = res.headers.get('content-type') || '';
+  const rawText = await res.text();
   if (!contentType.includes('application/json')) {
     throw new Error(
       'Apps Script endpoint did not return JSON. Ensure Web App access is set to "Anyone".'
     );
   }
 
-  const data = (await res.json()) as {
-    ok: boolean;
+  let data: {
+    ok?: boolean;
     error?: string;
     status?: number;
     data?: T;
   };
+  try {
+    data = JSON.parse(rawText);
+  } catch {
+    throw new Error('Apps Script endpoint returned invalid JSON.');
+  }
 
-  if (!data.ok) {
+  if (!data || typeof data !== 'object' || !data.ok) {
     const err = new Error(
-      data.error || 'Apps Script request failed.'
+      data?.error || 'Apps Script request failed.'
     ) as Error & {
       status?: number;
     };
-    err.status = data.status || 400;
+    err.status = data?.status || (res.ok ? 400 : res.status);
     throw err;
   }
 
-  return data.data as T;
+  if (data.data === undefined || data.data === null) {
+    const err = new Error(
+      `Apps Script returned an empty data payload for "${action}".`
+    ) as Error & {
+      status?: number;
+    };
+    err.status = 502;
+    throw err;
+  }
+
+  return data.data;
 }

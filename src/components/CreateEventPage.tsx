@@ -116,6 +116,11 @@ export function CreateEventPage({
         hostParticipates: false,
         authMode: effectiveAuthMode,
       });
+      if (!result?.event?.eventId || !result.invitePath || !result.hostManagePath) {
+        throw new Error(
+          'Event could not be created because the server returned an incomplete response. Please try again.'
+        );
+      }
       seedHostDashboard(result.event.eventId, {
         event: {
           ...result.event,

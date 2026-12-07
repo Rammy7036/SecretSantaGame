@@ -49,10 +49,29 @@ const firebaseWebConfig = loadFirebaseWebConfig();
 app.set('trust proxy', true);
 app.use(express.json({ limit: '64kb' }));
 
-// Security headers
-app.use((_req, res, next) => {
+// Security headers + optional CORS for static Firebase Hosting deployments pointing via VITE_API_BASE_URL
+app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  if (req.path.startsWith('/api/')) {
+    const origin = req.header('Origin');
+    if (origin) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+    }
+    res.setHeader(
+      'Access-Control-Allow-Methods',
+      'GET, POST, PUT, PATCH, DELETE, OPTIONS'
+    );
+    res.setHeader(
+      'Access-Control-Allow-Headers',
+      'Content-Type, Authorization, X-Host-Token'
+    );
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+  }
   next();
 });
 
@@ -374,6 +393,13 @@ app.post(
           )
         : await store.createEvent(payload);
 
+      if (!result?.event?.eventId || !result?.hostToken) {
+        throw new StoreError(
+          'Event creation failed: backend returned an incomplete event response.',
+          502
+        );
+      }
+
       res.status(201).json({
         event: result.event,
         invitePath: `/join/${encodeURIComponent(result.event.eventId)}`,
@@ -413,6 +439,13 @@ app.post(
             { eventId: req.params.eventId, fullName }
           )
         : await store.joinEvent(req.params.eventId, fullName);
+
+      if (!result?.event?.eventId || !result?.participantToken) {
+        throw new StoreError(
+          'Could not join event: backend returned an incomplete response.',
+          502
+        );
+      }
 
       res.status(201).json({
         participant: result.participant,

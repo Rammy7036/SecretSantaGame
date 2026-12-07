@@ -1,7 +1,8 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError, createEvent } from '../src/lib/api';
 import { CentralSpreadsheetStore, StoreError } from '../src/server/store';
 import {
   assertValidDerangement,
@@ -22,6 +23,7 @@ describe('Secret Santa Core Logic & Store Integration', () => {
   });
 
   afterEach(() => {
+    vi.unstubAllGlobals();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
@@ -419,5 +421,87 @@ describe('Secret Santa Core Logic & Store Integration', () => {
     expect(familyCopy.headerLabel).toBe('FAMILY SECRET SANTA');
     expect(officeCopy.headerLabel).toBe('TEAM SECRET SANTA');
     expect(familyCopy.revealHeadline).not.toBe(officeCopy.revealHeadline);
+  });
+
+  it('rejects HTML fallback or missing eventId cleanly instead of crashing on undefined.eventId', async () => {
+    const sampleInput = {
+      hostName: 'Ramesh',
+      eventType: 'Friends' as const,
+      description: '',
+      exchangeDate: '2026-12-25',
+      currency: 'INR',
+      suggestedMinBudget: 500,
+      suggestedMaxBudget: 1000,
+      hostParticipates: false,
+      authMode: 'guest' as const,
+    };
+
+    // Case 1: Static hosting returns HTTP 200 HTML (e.g., Firebase Hosting SPA fallback)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response('<!doctype html><html><body>SPA</body></html>', {
+          status: 200,
+          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        })
+      )
+    );
+    await expect(createEvent(sampleInput)).rejects.toMatchObject({
+      name: 'ApiError',
+      code: 'API_UNREACHABLE',
+    });
+
+    // Case 2: JSON payload missing event/eventId
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ ok: true, data: {} }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      )
+    );
+    await expect(createEvent(sampleInput)).rejects.toBeInstanceOf(ApiError);
+
+    // Case 3: Wrapped { ok: true, data: { event, hostToken } } envelope succeeds cleanly
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            ok: true,
+            data: {
+              event: {
+                eventId: 'EVT-WRAP01',
+                eventName: 'Friends Secret Santa',
+                eventType: 'Friends',
+                description: '',
+                exchangeDate: '2026-12-25',
+                currency: 'INR',
+                suggestedMinBudget: 500,
+                suggestedMaxBudget: 1000,
+                finalMinBudget: null,
+                finalMaxBudget: null,
+                budgetFinalized: false,
+                hostName: 'Ramesh',
+                status: 'OPEN',
+                participantCount: 0,
+                createdAt: '2026-12-07T00:00:00.000Z',
+              },
+              hostToken: 'htok_wrap01',
+              hostParticipantToken: null,
+            },
+          }),
+          {
+            status: 201,
+            headers: { 'Content-Type': 'application/json' },
+          }
+        )
+      )
+    );
+    const unwrapped = await createEvent(sampleInput);
+    expect(unwrapped.event.eventId).toBe('EVT-WRAP01');
+    expect(unwrapped.invitePath).toBe('/join/EVT-WRAP01');
+    expect(unwrapped.hostManagePath).toBe('/host/EVT-WRAP01/htok_wrap01');
   });
 });
