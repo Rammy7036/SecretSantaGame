@@ -1,0 +1,8 @@
+{
+  "name": "Secret Santa – Spread the Surprise",
+  "description": "A festive, secure Secret Santa gift exchange platform with budget voting, atomic derangement draw, host dashboard, and Google Apps Script + Sheets backend support.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
