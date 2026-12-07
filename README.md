@@ -44,12 +44,50 @@ npm start
 
 ---
 
-## Firebase Hosting Spark Deployment (Free Tier)
+## Deployment architecture (Firebase Hosting + Express API)
 
-1. Push the repository to GitHub (`.gitignore` excludes `node_modules/`, `dist/`, `data/`, and `.env*`).
-2. Install Firebase CLI (`npm install -g firebase-tools`), sign in (`firebase login`), and build:
-   ```bash
-   npm run build
-   firebase deploy --only hosting
-   ```
-   `firebase.json` and `.firebaserc` are pre-configured for the Firebase Spark plan (no Blaze billing upgrade required).
+Firebase Hosting serves the Vite frontend as static files. The Express API in `server.ts` must run separately; Firebase Hosting does **not** execute this Node/Express server. The frontend uses `VITE_API_BASE_URL` to call that API. The API then connects server-to-server to the existing Google Apps Script Web App and Google Sheet.
+
+### 1. Deploy the Express API (free hobby service)
+
+This repository includes `render.yaml` for a Render Free Web Service:
+
+- Build command: `npm install && npm run build`
+- Start command: `npm start`
+- Health check: `/api/health`
+- Node: 22 LTS
+
+Create a Render Blueprint from this repository (or create a Web Service using the settings above). Set these environment variables in the Render service:
+
+- `GOOGLE_APPS_SCRIPT_URL`: the deployed Apps Script Web App URL ending in `/exec`.
+- `GAS_SHARED_SECRET`: the same secret stored in the Apps Script project's Script Properties.
+- `SESSION_SECRET`: a persistent random secret (the Blueprint generates one).
+
+Do not put these secrets in `VITE_*` variables or commit them to GitHub. After deployment, verify the backend health URL: `https://YOUR-RENDER-SERVICE.onrender.com/api/health`. It should return JSON with `ok: true`.
+
+**Free-plan caveat:** Render Free Web Services spin down after 15 minutes without inbound traffic. The first request after an idle period can take around a minute to wake the service. Render describes this tier as suitable for hobby projects/testing, not production. See [Render's free service limits](https://render.com/docs/free).
+
+### 2. Build the Firebase frontend with the API URL
+
+After you know the Render service URL, create a local file named `.env.production` in the repository root (it is ignored by Git) containing:
+
+```dotenv
+VITE_API_BASE_URL=https://YOUR-RENDER-SERVICE.onrender.com
+```
+
+Use the actual Render URL and do not add a trailing slash. Then run:
+
+```bash
+npm install
+npm run build
+firebase use secretsantafun
+firebase deploy --only hosting
+```
+
+Firebase Hosting serves `dist`; API calls go to the Render Express service, which forwards data operations to Apps Script/Google Sheets. Keep `.env.production` private; the API base URL is public, but do not put any shared secret in it.
+
+### 3. Future updates
+
+Push backend changes to GitHub and let Render auto-deploy if repository auto-deploy is enabled. For frontend changes, rebuild with the same local `.env.production` and run `firebase deploy --only hosting`, or configure a Firebase Hosting GitHub Action with the required Firebase deployment credentials.
+
+`.firebaserc` defaults to the separate Firebase project `secretsantafun`. The Spark plan hosts the static frontend; do not upgrade to Blaze for this architecture.
